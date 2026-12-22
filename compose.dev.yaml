@@ -1,0 +1,74 @@
+name: handoff-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+
+    # Ограничение ресурсов
+    cpus: "0.50"
+    mem_limit: 384m
+
+    # Ограничение привилегий
+    security_opt:
+      - no-new-privileges:true
+
+    environment:
+      POSTGRES_DB: handoff
+      POSTGRES_USER: handoff
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U handoff -d handoff"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+    # Ротация логов
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  backend:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the GHCR image reference}
+    restart: unless-stopped
+
+    # Ограничение ресурсов
+    cpus: "0.50"
+    mem_limit: 512m
+
+    # Ограничение привилегий
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/handoff
+      POSTGRES_USER: handoff
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    # Доступ к API только через localhost VPS
+    ports:
+      - "127.0.0.1:8081:8080"
+
+    # Ротация логов
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  pgdata:
