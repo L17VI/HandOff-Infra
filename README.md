@@ -44,7 +44,9 @@ PostgreSQL доступен бэкенду по адресу `postgres:5432`
 внутри сети Docker Compose.
 
 Данные PostgreSQL сохраняются в именованном томе
-`handoff-dev_pgdata`.
+`handoff-dev_pgdata`. Фотографии хранятся отдельно в томе
+`handoff-dev_photos`, подключённом к `/app/data/photos`. Для восстановления
+окружения нужны резервные копии обоих хранилищ.
 
 ## Требования
 
@@ -61,6 +63,10 @@ PostgreSQL доступен бэкенду по адресу `postgres:5432`
 | BACKEND_IMAGE | Полная ссылка на Docker-образ бэкенда |
 | POSTGRES_PASSWORD | Пароль PostgreSQL |
 | JWT_SECRET | Секрет подписи JWT |
+| PASSWORD_RESET_FRONTEND_BASE_URL | Адрес фронтенда с префиксом /dev без завершающего слеша |
+
+Для адреса `https://example.org/dev` ссылка начинается с
+`https://example.org/dev/#/reset-password`. Почтовая отправка по умолчанию отключена.
 
 Все перечисленные переменные обязательны.
 
@@ -77,6 +83,7 @@ BACKEND_IMAGE=ghcr.io/l17vi/handoff-backend@sha256:<digest>
 ```bash
 BACKEND_IMAGE=ghcr.io/l17vi/handoff-backend:test \
 POSTGRES_PASSWORD=test \
+PASSWORD_RESET_FRONTEND_BASE_URL=https://example.org/dev \
 JWT_SECRET=test \
 docker compose -f compose.dev.yaml config --quiet
 ```

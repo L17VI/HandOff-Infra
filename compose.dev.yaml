@@ -55,6 +55,14 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
 
+      PASSWORD_RESET_FRONTEND_BASE_URL: ${PASSWORD_RESET_FRONTEND_BASE_URL:?Set the dev frontend URL without a trailing slash}
+      PASSWORD_RESET_FRONTEND_PATH: "/#/reset-password"
+      PHOTO_STORAGE_TYPE: local
+      PHOTO_STORAGE_LOCAL_DIR: /app/data/photos
+
+    volumes:
+      - photos:/app/data/photos
+
     depends_on:
       postgres:
         condition: service_healthy
@@ -72,3 +80,4 @@ services:
 
 volumes:
   pgdata:
+  photos:
