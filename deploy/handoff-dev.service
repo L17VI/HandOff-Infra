@@ -1,0 +1,18 @@
+[Unit]
+Description=Update HandOff dev backend from GHCR
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/handoff/dev
+ExecStart=/usr/bin/python3 -I /opt/handoff/dev/dev.py
+TimeoutStartSec=18min
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/handoff/dev
+Environment=HOME=/opt/handoff/dev
