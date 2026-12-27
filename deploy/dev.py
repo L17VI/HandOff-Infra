@@ -1,4 +1,4 @@
-"""Update only the dev backend from the successful workflow for dev HEAD."""
+"""Update one dev service from the successful workflow for dev HEAD."""
 import fcntl
 import json
 import os
@@ -9,13 +9,19 @@ import sys
 import tempfile
 import urllib.request
 
-API = "https://api.github.com/repos/L17VI/HandOff-Backend"
-IMAGE = "ghcr.io/l17vi/handoff-backend"
+SERVICE = os.environ.get("HANDOFF_SERVICE", "backend")
+if SERVICE not in ("frontend", "backend"):
+    raise ValueError("Invalid service")
+WEB = SERVICE == "frontend"
+DIRECTORY = "/opt/handoff/web-dev" if WEB else "/opt/handoff/dev"
+KEY = SERVICE.upper() + "_IMAGE"
+API = "https://api.github.com/repos/L17VI/HandOff-" + SERVICE.capitalize()
+IMAGE = "ghcr.io/l17vi/handoff-" + SERVICE
 ENV = Path(".env")
 PENDING = Path(".pending")
 FAILED = Path(".failed")
 STATE = Path(".deployed")
-COMPOSE = ["docker", "compose", "-p", "handoff-dev", "--env-file", ".env",
+COMPOSE = ["docker", "compose", "-p", "handoff-web-dev" if WEB else "handoff-dev", "--env-file", "/dev/null" if WEB else ".env",
            "-f", "compose.dev.yaml"]
 
 
@@ -35,7 +41,7 @@ def candidate():
         raise ValueError("Invalid commit")
     if STATE.exists() and STATE.read_text().split() == [sha, current()]:
         return None
-    runs = api("/actions/workflows/backend.yml/runs?branch=dev&event=push"
+    runs = api(f"/actions/workflows/{SERVICE}.yml/runs?branch=dev&event=push"
                f"&head_sha={sha}&per_page=1")["workflow_runs"]
     if not runs or runs[0]["conclusion"] != "success":
         return None
@@ -52,12 +58,14 @@ def candidate():
 
 def checked(image):
     if not re.fullmatch(re.escape(IMAGE) + r"@sha256:[a-f0-9]{64}", image):
-        raise ValueError("Expected pinned backend image")
+        raise ValueError("Expected pinned image")
     return image
 
 
 def current():
-    image, = re.findall(r"^BACKEND_IMAGE=(.*)$", ENV.read_text(), re.M)
+    if WEB and not ENV.exists():
+        return None
+    image, = re.findall(rf"^{KEY}=(.*)$", ENV.read_text(), re.M)
     return checked(image)
 
 
@@ -70,6 +78,16 @@ def save(path, data):
 
 
 def ping():
+    if WEB:
+        with urllib.request.urlopen("http://127.0.0.1:8082/dev/", timeout=8) as response:
+            html = response.read().decode()
+        match = re.search(r'src="(/dev/assets/[A-Za-z0-9._-]+[.]js)"', html)
+        if not match:
+            raise RuntimeError("Missing frontend bundle")
+        with urllib.request.urlopen("http://127.0.0.1:8082" + match[1], timeout=8) as response:
+            if b"/dev/api/v1" not in response.read():
+                raise RuntimeError("Bad frontend bundle")
+        return
     with urllib.request.urlopen("http://127.0.0.1:8081/api/v1/ping", timeout=8) as response:
         body = json.load(response)
         if body.get("status") != "UP" or body.get("service") != "handoff-backend":
@@ -77,18 +95,19 @@ def ping():
 
 
 def verify_running(image):
-    container = run(*COMPOSE, "ps", "-q", "backend")
+    container = run(*COMPOSE, "ps", "-q", SERVICE, **{KEY: image})
     actual = run("docker", "inspect", "--format", "{{.Config.Image}}", container)
     if actual != image:
-        raise RuntimeError("Running backend differs from expected image")
+        raise RuntimeError("Running image differs from expected image")
     ping()
 
 
 def start(image):
     run(*COMPOSE, "up", "-d", "--no-deps", "--no-build", "--pull", "never",
-        "--wait", "--wait-timeout", "180", "backend", timeout=220, BACKEND_IMAGE=image)
+        "--wait", "--wait-timeout", "180", SERVICE, timeout=220, **{KEY: image})
     verify_running(image)
-    save(ENV, re.sub(r"^BACKEND_IMAGE=.*$", "BACKEND_IMAGE=" + image, ENV.read_text(), flags=re.M))
+    previous = ENV.read_text() if ENV.exists() else f"{KEY}=\n"
+    save(ENV, re.sub(rf"^{KEY}=.*$", KEY + "=" + image, previous, flags=re.M))
 
 
 def rollback():
@@ -112,8 +131,9 @@ def update():
         print("Rejected image, skipping", image)
         return
     if old != image:
-        verify_running(old)
-        run("docker", "image", "inspect", "--format", "{{.Id}}", old)
+        if old:
+            verify_running(old)
+            run("docker", "image", "inspect", "--format", "{{.Id}}", old)
         run("docker", "pull", image, timeout=300)
         revision = run("docker", "image", "inspect", "--format",
                        '{{index .Config.Labels "org.opencontainers.image.revision"}}', image)
@@ -121,13 +141,16 @@ def update():
             raise RuntimeError("Image revision differs from dev HEAD")
         if api("/commits/dev")["sha"] != sha:
             return
-        save(PENDING, old + " " + image)
-        try:
+        if old:
+            save(PENDING, old + " " + image)
+            try:
+                start(image)
+            except Exception:
+                rollback()
+                raise
+            PENDING.unlink()
+        else:
             start(image)
-        except Exception:
-            rollback()
-            raise
-        PENDING.unlink()
     else:
         verify_running(image)
     save(STATE, sha + " " + image)
@@ -137,10 +160,11 @@ def update():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         print(candidate())
-        ping()
-        print("API UP")
+        if not WEB:
+            ping()
+            print("API UP")
     elif len(sys.argv) == 1:
-        os.chdir("/opt/handoff/dev")
+        os.chdir(DIRECTORY)
         with open(".start.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             update()

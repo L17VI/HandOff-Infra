@@ -1,0 +1,10 @@
+[Unit]
+Description=Check HandOff dev frontend after boot and every five minutes
+
+[Timer]
+OnBootSec=150s
+OnUnitInactiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
